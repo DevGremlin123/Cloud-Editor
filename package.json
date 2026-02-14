@@ -1,0 +1,14 @@
+{
+  "name": "cloud-editor",
+  "version": "1.0.0",
+  "description": "AI-powered cloud-themed HTML editor",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "dotenv": "^16.4.5"
+  }
+}

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cloud Editor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ===================== LOGIN SCREEN ===================== -->
+  <div class="login-screen" id="loginScreen">
+    <div class="login-clouds" aria-hidden="true">
+      <div class="lcloud lc1"></div>
+      <div class="lcloud lc2"></div>
+      <div class="lcloud lc3"></div>
+      <div class="lcloud lc4"></div>
+    </div>
+    <div class="login-card">
+      <svg class="login-icon" viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="url(#lg)" stroke-width="1.5">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7ba4e8"/><stop offset="100%" stop-color="#a78bdb"/></linearGradient></defs>
+        <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
+      </svg>
+      <h1 class="login-title">Cloud Editor</h1>
+      <p class="login-subtitle">Enter the time-key to continue</p>
+      <div class="login-field">
+        <input type="password" id="loginPass" class="login-input" placeholder="Time key" maxlength="4" autocomplete="off">
+        <div class="login-hint" id="loginHint"></div>
+      </div>
+      <button class="login-btn" id="loginBtn">
+        <span>Enter</span>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+      </button>
+      <p class="login-tip">Hint: current time, reversed digits</p>
+    </div>
+  </div>
+
+  <!-- ===================== MAIN APP ===================== -->
+  <div class="app" id="mainApp" style="display:none">
+
+    <!-- Background blobs -->
+    <div class="bg-clouds" aria-hidden="true">
+      <div class="blob b1"></div>
+      <div class="blob b2"></div>
+      <div class="blob b3"></div>
+      <div class="blob b4"></div>
+      <div class="blob b5"></div>
+    </div>
+
+    <!-- Header -->
+    <header class="header">
+      <div class="header-left">
+        <svg class="logo-icon" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
+        </svg>
+        <span class="logo-text">Cloud Editor</span>
+      </div>
+      <div class="header-right">
+        <button class="hdr-btn" id="undoBtn" disabled title="Undo last AI edit">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5">
+            <polyline points="1 4 1 10 7 10"/>
+            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+          </svg>
+          Undo
+          <span class="badge" id="undoBadge"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main layout -->
+    <main class="main">
+
+      <!-- Chat panel -->
+      <aside class="chat-panel">
+        <div class="model-selector">
+          <span class="model-label">Model</span>
+          <div class="model-pills">
+            <button class="pill active" data-model="claude-sonnet-4-5-20250929">Sonnet 4.5</button>
+            <button class="pill" data-model="claude-opus-4-6">Opus 4.6</button>
+          </div>
+        </div>
+
+        <div class="chat-messages" id="chatMessages">
+          <div class="welcome" id="welcomeMsg">
+            <div class="welcome-icon">
+              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".5">
+                <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
+              </svg>
+            </div>
+            <p>Pick a model, describe what you want changed, and the AI edits your code while keeping the design consistent.</p>
+          </div>
+        </div>
+
+        <div class="chat-input-area">
+          <textarea id="chatInput" class="chat-input" placeholder="Add a navbar with Home and About links..." rows="3"></textarea>
+          <button class="send-btn" id="sendBtn" title="Send (Enter)">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Editor panel -->
+      <section class="editor-panel">
+        <div class="view-bar">
+          <div class="view-tabs">
+            <button class="vtab" data-view="code">Code</button>
+            <button class="vtab active" data-view="split">Split</button>
+            <button class="vtab" data-view="preview">Preview</button>
+          </div>
+        </div>
+        <div class="editor-content" id="editorContent" data-view="split">
+          <div class="code-pane" id="codePane">
+            <textarea id="codeEditor"></textarea>
+          </div>
+          <div class="divider"></div>
+          <div class="preview-pane" id="previewPane">
+            <iframe id="previewFrame" sandbox="allow-scripts allow-same-origin"></iframe>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- CodeMirror -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
