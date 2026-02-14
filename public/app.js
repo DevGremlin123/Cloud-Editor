@@ -48,26 +48,42 @@ const DEFAULT_HTML = `<!DOCTYPE html>
 </html>`;
 
 // ─── System prompt ──────────────────────────────────────────────────
-const SYSTEM_PROMPT = `You are a fast HTML/CSS/JS editor. You receive the user's current HTML and an instruction.
+const SYSTEM_PROMPT = `You are Cloud Editor's AI engine. You receive the user's current HTML document and an editing instruction.
 
-RESPOND WITH ONLY a JSON object — no markdown fences, no explanation:
+ALWAYS respond with a single JSON object. No markdown fences. No explanation outside the JSON.
+
+You have TWO modes. Pick the right one:
+
+═══ MODE "edit" — for SMALL / MEDIUM changes ═══
+Use when: changing colors, fixing text, adding a button, tweaking styles, adding a section, small features.
 {
+  "mode": "edit",
   "summary": "One-line description of what you changed",
   "edits": [
-    { "find": "exact substring from current HTML", "replace": "the replacement text" }
+    { "find": "exact lines copied from the HTML", "replace": "the replacement" }
   ]
 }
+EDIT RULES:
+• Copy each "find" string EXACTLY character-for-character from the provided HTML. Every space, every newline, every quote must match perfectly.
+• Include 2-3 full surrounding lines so the match is unique in the document.
+• "replace" contains the modified version of that exact region.
+• For INSERTIONS: copy the lines around the insertion point into "find", then in "replace" include those same lines PLUS the new content.
+• Use the fewest edits possible.
 
-RULES:
-1. Each "find" MUST be an EXACT substring copied from the current HTML (including whitespace).
-2. Each "find" MUST appear exactly once in the document. Include enough surrounding context (a few lines) to be unique.
-3. "replace" is what replaces that substring. It can be longer (to insert) or shorter (to delete).
-4. Use the MINIMUM number of edits. For a color change, one edit. For adding a button, one edit at the insertion point.
-5. For insertions: find the nearest existing line(s) where you want to insert, include them in "find", then in "replace" include those same lines PLUS the new content.
-6. Match the existing design language — same fonts, colors, border-radius, shadows, spacing patterns.
-7. Keep CSS in <style>, JS in <script> before </body>.
-8. NEVER output the full HTML document. Only output the targeted edits.
-9. For interactive features, use vanilla JS.`;
+═══ MODE "full" — for LARGE changes / new pages ═══
+Use when: building a new page from scratch, complete redesign, replacing the whole layout, changing the entire theme, or when >50% of the code would change.
+{
+  "mode": "full",
+  "summary": "One-line description of what you built",
+  "html": "<!DOCTYPE html>...complete valid HTML document...</html>"
+}
+
+═══ GENERAL RULES (both modes) ═══
+• Analyze the existing design system (colors, fonts, spacing, radius, shadows) and match it for any new elements.
+• CSS goes inside <style> in <head>. JS goes inside <script> before </body>.
+• Use vanilla JavaScript for interactive features.
+• Ensure the page is responsive and accessible.
+• Never remove existing elements unless the user explicitly asks.`;
 
 // ─── State ──────────────────────────────────────────────────────────
 let editor;                // CodeMirror instance
@@ -220,7 +236,7 @@ async function sendMessage() {
       body: JSON.stringify({
         model: currentModel,
         system: SYSTEM_PROMPT,
-        max_tokens: 4096,
+        max_tokens: 12000,
         messages: [{
           role: 'user',
           content: `Current HTML:\n\n${currentHtml}\n\nInstruction: ${message}`
@@ -235,44 +251,20 @@ async function sendMessage() {
     const text = data.content[0].text;
     removeEl(thinkingEl);
 
-    // Try JSON edit approach first
-    let applied = false;
-    try {
-      const clean = text.replace(/^```json?\s*\n?/i, '').replace(/```\s*$/, '').trim();
-      const result = JSON.parse(clean);
-      if (result.edits && Array.isArray(result.edits)) {
-        let html = currentHtml;
-        let failed = 0;
-        for (const edit of result.edits) {
-          const idx = html.indexOf(edit.find);
-          if (idx === -1) { failed++; continue; }
-          html = html.slice(0, idx) + edit.replace + html.slice(idx + edit.find.length);
-        }
-        if (failed < result.edits.length) {
-          editor.setValue(html);
-          updatePreview();
-          const summary = result.summary || 'Changes applied!';
-          addMsg('assistant', failed ? `${summary} (${failed} edit(s) skipped)` : summary);
-          applied = true;
-        }
-      }
-    } catch (_) { /* not JSON, fall through */ }
+    const outcome = processResponse(text, currentHtml);
 
-    // Fallback: treat response as full HTML
-    if (!applied) {
-      const html = extractHtml(text);
-      if (html) {
-        editor.setValue(html);
-        updatePreview();
-        addMsg('assistant', 'Done — changes applied!');
-      } else {
-        addMsg('assistant', text.length > 600 ? text.slice(0, 600) + '...' : text);
-      }
+    if (outcome.ok) {
+      editor.setValue(outcome.html);
+      updatePreview();
+      addMsg('assistant', outcome.summary);
+    } else {
+      addMsg('error', outcome.error);
+      undoStack.pop();
+      updateUndoUI();
     }
   } catch (err) {
     removeEl(thinkingEl);
     addMsg('error', err.message);
-    // Remove failed entry from undo stack
     undoStack.pop();
     updateUndoUI();
   } finally {
@@ -282,20 +274,164 @@ async function sendMessage() {
   }
 }
 
-// ─── HTML extraction ────────────────────────────────────────────────
+// ─── Response processing (all strategies) ───────────────────────────
+function processResponse(text, currentHtml) {
+  // Step 1: Try to parse as JSON (strip markdown fences if present)
+  let parsed = null;
+  try {
+    const clean = text
+      .replace(/^[\s\S]*?(?=\{)/,'')          // strip anything before first {
+      .replace(/\}[^}]*$/,'}');                // strip anything after last }
+    // Find the outermost JSON object
+    const jsonStr = extractJsonObject(clean);
+    parsed = JSON.parse(jsonStr);
+  } catch (_) {}
+
+  if (parsed) {
+    // ── Full mode ──
+    if (parsed.mode === 'full' && parsed.html) {
+      const html = parsed.html.trim();
+      if (looksLikeHtml(html)) {
+        return { ok: true, html, summary: parsed.summary || 'Page rebuilt!' };
+      }
+    }
+
+    // ── Edit mode ──
+    if (parsed.edits && Array.isArray(parsed.edits) && parsed.edits.length > 0) {
+      const result = applyEditsAtomic(currentHtml, parsed.edits);
+      if (result.ok) {
+        return { ok: true, html: result.html, summary: parsed.summary || 'Changes applied!' };
+      }
+      // Edit mode failed — check if any single replace looks like full HTML (AI misused edit mode)
+      for (const edit of parsed.edits) {
+        if (edit.replace && looksLikeHtml(edit.replace.trim())) {
+          return { ok: true, html: edit.replace.trim(), summary: parsed.summary || 'Page rebuilt!' };
+        }
+      }
+    }
+  }
+
+  // Step 2: Fallback — extract raw HTML from the response text
+  const rawHtml = extractHtml(text);
+  if (rawHtml && looksLikeHtml(rawHtml)) {
+    return { ok: true, html: rawHtml, summary: 'Changes applied!' };
+  }
+
+  return { ok: false, error: 'Could not apply changes — try rephrasing or simplifying your request.' };
+}
+
+// ─── Atomic edit application ────────────────────────────────────────
+function applyEditsAtomic(html, edits) {
+  let result = html;
+  for (const edit of edits) {
+    const applied = applyOneEdit(result, edit.find, edit.replace);
+    if (applied === null) return { ok: false };
+    result = applied;
+  }
+  if (!looksLikeHtml(result)) return { ok: false };
+  return { ok: true, html: result };
+}
+
+function applyOneEdit(html, find, replace) {
+  // Strategy 1: exact indexOf
+  const idx = html.indexOf(find);
+  if (idx !== -1) {
+    return html.slice(0, idx) + replace + html.slice(idx + find.length);
+  }
+
+  // Strategy 2: trimmed line-sequence match
+  const result = fuzzyLineMatch(html, find, replace);
+  if (result !== null) return result;
+
+  // Strategy 3: collapsed-whitespace match
+  const result2 = normalizedMatch(html, find, replace);
+  if (result2 !== null) return result2;
+
+  return null;
+}
+
+function fuzzyLineMatch(html, find, replace) {
+  const htmlLines = html.split('\n');
+  const findLines = find.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+  if (findLines.length === 0) return null;
+
+  for (let i = 0; i < htmlLines.length; i++) {
+    if (htmlLines[i].trim() !== findLines[0]) continue;
+
+    // Try to match the rest of the find lines starting from i
+    let fi = 0, end = i;
+    for (let hi = i; hi < htmlLines.length && fi < findLines.length; hi++) {
+      const trimmed = htmlLines[hi].trim();
+      if (trimmed === '') continue;            // skip blank lines in source
+      if (trimmed === findLines[fi]) {
+        fi++;
+        end = hi;
+      } else {
+        break;
+      }
+    }
+
+    if (fi === findLines.length) {
+      // Matched lines i..end — replace them
+      const before = htmlLines.slice(0, i);
+      const after  = htmlLines.slice(end + 1);
+      return [...before, replace, ...after].join('\n');
+    }
+  }
+  return null;
+}
+
+function normalizedMatch(html, find, replace) {
+  const norm = s => s.replace(/\s+/g, ' ').trim();
+  const nFind = norm(find);
+  if (nFind.length < 8) return null;           // too short = too risky
+
+  const nHtml = norm(html);
+  const nIdx  = nHtml.indexOf(nFind);
+  if (nIdx === -1) return null;
+
+  // Map the normalized position back to original positions
+  let origStart = -1, origEnd = -1;
+  let ni = 0;
+  for (let oi = 0; oi < html.length; oi++) {
+    // Skip extra whitespace in original to stay in sync with normalized
+    if (/\s/.test(html[oi]) && (oi === 0 || /\s/.test(html[oi - 1]))) {
+      if (!(ni < nHtml.length && nHtml[ni] === ' ')) continue;
+    }
+    if (ni === nIdx && origStart === -1) origStart = oi;
+    if (ni === nIdx + nFind.length) { origEnd = oi; break; }
+    ni++;
+  }
+
+  if (origStart === -1 || origEnd === -1) return null;
+  return html.slice(0, origStart) + replace + html.slice(origEnd);
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────
+function extractJsonObject(text) {
+  // Find matching braces for the outermost { }
+  let depth = 0, start = -1;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '{') { if (depth === 0) start = i; depth++; }
+    if (text[i] === '}') { depth--; if (depth === 0 && start !== -1) return text.slice(start, i + 1); }
+  }
+  return text;
+}
+
+function looksLikeHtml(html) {
+  const h = html.toLowerCase();
+  return (h.includes('<!doctype') || h.includes('<html')) && h.includes('<head') && h.includes('<body');
+}
+
 function extractHtml(text) {
-  // Markdown code block
   const fenced = text.match(/```html?\s*\n?([\s\S]*?)```/);
   if (fenced) return fenced[1].trim();
 
-  // Starts with doctype or html tag
-  const docMatch = text.match(/(<!DOCTYPE[\s\S]*)/i);
+  const docMatch = text.match(/(<!DOCTYPE[\s\S]*<\/html>)/i);
   if (docMatch) return docMatch[1].trim();
 
   const htmlMatch = text.match(/(<html[\s\S]*<\/html>)/i);
   if (htmlMatch) return htmlMatch[1].trim();
-
-  if (text.trim().startsWith('<')) return text.trim();
 
   return null;
 }

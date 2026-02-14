@@ -30,7 +30,7 @@ app.post('/api/chat', async (req, res) => {
       },
       body: JSON.stringify({
         model,
-        max_tokens: max_tokens || 4096,
+        max_tokens: max_tokens || 12000,
         system,
         messages
       })
